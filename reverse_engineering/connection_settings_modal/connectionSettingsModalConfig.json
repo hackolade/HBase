@@ -83,6 +83,7 @@
 				"inputKeyword": "sslCaFile",
 				"inputType": "file",
 				"inputPlaceholder": "Certificate Authority",
+				"inputTooltip": "Only used with a client certificate or a client private key. Otherwise, the certificate authorities of the operating system are used.",
 				"extensions": ["pem", "crt", "key"],
 				"dependency": {
 					"key": "https",

@@ -3,7 +3,8 @@
 const https = require('https');
 const fs = require('fs');
 const async = require('async');
-const fetch = require('node-fetch');
+const { hckFetch } = require('@hackolade/fetch');
+const nodeFetch = require('node-fetch');
 const versions = require('../package.json').contributes.target.versions;
 const colFamConfig = require('./columnFamilyConfig');
 const kerberosService = require('./kerberosService');
@@ -69,7 +70,7 @@ module.exports = {
 					return cb(err);
 				}
 
-				getClusterVersion(connectionInfo, logger)
+				getClusterVersion(connectionInfo)
 					.then(version => {
 						return cb();
 					})
@@ -93,12 +94,12 @@ module.exports = {
 				}
 				state.connectionInfo = connectionInfo;
 
-				getNamespacesList(connectionInfo, logger)
+				getNamespacesList(connectionInfo)
 					.then(namespaces => {
 						async.mapSeries(
 							namespaces,
 							(namespace, callback) => {
-								getTablesList(connectionInfo, namespace, logger).then(
+								getTablesList(connectionInfo, namespace).then(
 									res => {
 										return callback(null, res);
 									},
@@ -265,11 +266,25 @@ function getHostURI(connectionInfo) {
 	return query;
 }
 
+function hasClientCertificate(connectionInfo) {
+	return connectionInfo.https && (connectionInfo.sslCertFile || connectionInfo.sslKeyFile);
+}
+
+function sendRequest(query, options, connectionInfo) {
+	// hckFetch can't send a client certificate
+	if (hasClientCertificate(connectionInfo)) {
+		return nodeFetch(query, options);
+	}
+
+	// Without this, the cookie of an earlier Kerberos sign-in would take over from the token of the current user
+	return hckFetch(query, { ...options, credentials: 'omit' });
+}
+
 function getSslOptions(data) {
 	return new Promise((resolve, reject) => {
 		try {
-			if (!data.https) {
-				return resolve(null);
+			if (!hasClientCertificate(data)) {
+				return resolve({});
 			}
 
 			const certs = {};
@@ -293,7 +308,7 @@ function getSslOptions(data) {
 	});
 }
 
-function getRequestOptions(data, logger) {
+function getRequestOptions(data) {
 	return getSslOptions(data).then(
 		certs =>
 			new Promise((resolve, reject) => {
@@ -301,12 +316,8 @@ function getRequestOptions(data, logger) {
 					'Cache-Control': 'no-cache',
 					'Accept': 'application/json',
 				};
-				let agent = null;
-
 				const isCertsPresent = certs.ca || certs.cert || certs.key;
-				if (isCertsPresent) {
-					agent = new https.Agent(certs);
-				}
+				const agentOptions = isCertsPresent ? { agent: new https.Agent(certs) } : {};
 
 				if (clientKrb) {
 					clientKrb.token((err, token) => {
@@ -314,33 +325,29 @@ function getRequestOptions(data, logger) {
 							return reject(err);
 						}
 
-						if (logger) {
-							logger.log('info', { token });
-						}
-
 						headers.Authorization = `Negotiate ${token}`;
 
 						resolve({
 							method: 'GET',
 							headers,
-							agent,
+							...agentOptions,
 						});
 					});
 				} else {
 					resolve({
 						method: 'GET',
 						headers: headers,
-						agent,
+						...agentOptions,
 					});
 				}
 			}),
 	);
 }
 
-function fetchRequest(query, connectionInfo, logger) {
-	return getRequestOptions(connectionInfo, logger)
+function fetchRequest(query, connectionInfo) {
+	return getRequestOptions(connectionInfo)
 		.then(options => {
-			return fetch(query, options);
+			return sendRequest(query, options, connectionInfo);
 		})
 		.then(handleResponse)
 		.then(({ result, response }) => {
@@ -348,10 +355,10 @@ function fetchRequest(query, connectionInfo, logger) {
 		});
 }
 
-const getTableNames = (connectionInfo, logger) => {
+const getTableNames = connectionInfo => {
 	let query = `${getHostURI(connectionInfo)}/`;
 
-	return fetchRequest(query, connectionInfo, logger).then(res => {
+	return fetchRequest(query, connectionInfo).then(res => {
 		return (res?.table || []).map(table => table.name);
 	});
 };
@@ -363,10 +370,10 @@ const getNamespacesFromTables = tables => {
 	return Promise.resolve(allNames.filter((name, index, array) => array.indexOf(name) === index));
 };
 
-function getNamespacesList(connectionInfo, logger) {
+function getNamespacesList(connectionInfo) {
 	let query = `${getHostURI(connectionInfo)}/namespaces`;
 
-	return fetchRequest(query, connectionInfo, logger)
+	return fetchRequest(query, connectionInfo)
 		.then(
 			res => {
 				return res.Namespace;
@@ -375,7 +382,7 @@ function getNamespacesList(connectionInfo, logger) {
 				const areNamespacesNotAllowed = err.code === 405;
 
 				if (areNamespacesNotAllowed) {
-					return getTableNames(connectionInfo, logger).then(getNamespacesFromTables);
+					return getTableNames(connectionInfo).then(getNamespacesFromTables);
 				} else {
 					return Promise.reject(err);
 				}
@@ -386,10 +393,10 @@ function getNamespacesList(connectionInfo, logger) {
 		});
 }
 
-function getTablesList(connectionInfo, namespace, logger) {
+function getTablesList(connectionInfo, namespace) {
 	let query = `${getHostURI(connectionInfo)}/namespaces/${namespace}/tables`;
 
-	return fetchRequest(query, connectionInfo, logger).then(
+	return fetchRequest(query, connectionInfo).then(
 		res => {
 			return res;
 		},
@@ -397,7 +404,7 @@ function getTablesList(connectionInfo, namespace, logger) {
 			const areNamespacesNotAllowed = err.code === 404;
 
 			if (areNamespacesNotAllowed) {
-				return getTableNames(connectionInfo, logger)
+				return getTableNames(connectionInfo)
 					.then(filterTables.bind(null, namespace))
 					.then(tableNames => ({ table: tableNames }));
 			} else {
@@ -433,10 +440,10 @@ function getTableSchema(namespace, table, connectionInfo) {
 	});
 }
 
-function getClusterVersion(connectionInfo, logger) {
+function getClusterVersion(connectionInfo) {
 	let query = `${getHostURI(connectionInfo)}/version/cluster`;
 
-	return fetchRequest(query, connectionInfo, logger).then(res => {
+	return fetchRequest(query, connectionInfo).then(res => {
 		return res;
 	});
 }
@@ -682,7 +689,7 @@ const scanDocuments = (namespace, table, recordSamplingSettings, connectionInfo)
 			options.headers.Accept = 'text/xml';
 			options.headers['Content-Type'] = 'text/xml';
 
-			return fetch(query, options);
+			return sendRequest(query, options, connectionInfo);
 		})
 		.then(handleResponse)
 		.then(({ response, result }) => {
@@ -695,7 +702,7 @@ const getCells = (connectionInfo, query, cells = []) =>
 	new Promise((resolve, reject) => {
 		return getRequestOptions(connectionInfo)
 			.then(options => {
-				return fetch(query, options);
+				return sendRequest(query, options, connectionInfo);
 			})
 			.then(handleResponse)
 			.then(({ result, response }) => {

@@ -3,7 +3,7 @@
     "version": "0.2.6",
     "author": "hackolade",
     "engines": {
-        "hackolade": "2.3.2",
+        "hackolade": "7.7.10",
         "hackoladePlugin": "1.0.0"
     },
     "contributes": {
@@ -33,6 +33,7 @@
         "format": "prettier --write ."
     },
     "dependencies": {
+        "@hackolade/fetch": "1.5.0",
         "async": "^3.2.4",
         "node-fetch": "2.7.0"
     },
