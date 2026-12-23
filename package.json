@@ -1,6 +1,6 @@
 {
     "name": "HBase",
-    "version": "0.2.6",
+    "version": "0.3.0",
     "author": "hackolade",
     "engines": {
         "hackolade": "2.3.2",
@@ -33,8 +33,9 @@
         "format": "prettier --write ."
     },
     "dependencies": {
+        "@hackolade/fetch": "1.5.0",
         "async": "^3.2.4",
-        "node-fetch": "2.7.0"
+        "node-fetch": "3.3.2"
     },
     "devDependencies": {
         "@hackolade/hck-esbuild-plugins-pack": "0.0.1",
